@@ -15,6 +15,13 @@ import android.view.accessibility.AccessibilityNodeInfo
  * Single accessibility front-end for all screen reading and phone automation.
  * Every public entry point is null-safe on [rootInActiveWindow] and never throws
  * when the service is disconnected or the active window has no content tree.
+ *
+ * Upgraded with:
+ * - [dumpScreenNodes]: emits clickable/editable nodes with text, contentDescription,
+ *   resourceId and center (x,y) bounds.
+ * - [tapByCoordinates] / [swipeByCoordinates]: gesture-based fallback for WebView,
+ *   Canvas, games and custom UIs where accessibility nodes are missing.
+ * - [withRetry]: multi-step retry helper (up to 3 retries, 500–800ms backoff).
  */
 class ShineyAccessibilityService : AccessibilityService() {
 
@@ -68,6 +75,40 @@ class ShineyAccessibilityService : AccessibilityService() {
 
         walk(root, 0)
         return if (items.isEmpty()) "(no readable elements)" else items.joinToString("\n")
+    }
+
+    /**
+     * Dumps all visible clickable/editable accessibility nodes with their
+     * text, content description, resource ID and center (x, y) bounds.
+     * Safe on restricted/system screens — returns an empty report instead of crashing.
+     */
+    fun dumpScreenNodes(maxItems: Int = 120): String {
+        val root = rootInActiveWindow ?: return "(no active window)"
+        val items = mutableListOf<String>()
+
+        fun walk(node: AccessibilityNodeInfo?, depth: Int) {
+            if (node == null || depth > 40 || items.size >= maxItems) return
+            val isInteractive = node.isClickable || node.isEditable || node.isFocusable
+            if (isInteractive) {
+                val text = node.text?.toString()?.trim() ?: ""
+                val description = node.contentDescription?.toString()?.trim() ?: ""
+                val resId = node.viewIdResourceName?.toString() ?: ""
+                val bounds = Rect()
+                node.getBoundsInScreen(bounds)
+                val cx = bounds.centerX()
+                val cy = bounds.centerY()
+                val label = text.ifEmpty { description }.ifEmpty { resId }.ifEmpty { "(unnamed)" }
+                val entry = "[${if (node.isEditable) "INPUT" else if (node.isClickable) "BTN" else "FOCUS"}] " +
+                    "${label.take(60)} | res=$resId | center=($cx,$cy)"
+                if (entry !in items) items.add(entry)
+            }
+            for (index in 0 until node.childCount) {
+                walk(node.getChild(index), depth + 1)
+            }
+        }
+
+        walk(root, 0)
+        return if (items.isEmpty()) "(no interactive nodes)" else items.joinToString("\n")
     }
 
     /** Taps the first matching text or content-description node, climbing to a clickable parent. */
@@ -165,6 +206,66 @@ class ShineyAccessibilityService : AccessibilityService() {
         val stroke = GestureDescription.StrokeDescription(path, 0L, 320L)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
         return runCatching { dispatchGesture(gesture, null, mainHandler) }.getOrDefault(false)
+    }
+
+    /**
+     * Coordinate-based tap using dispatchGesture(). Fallback for WebView, Canvas,
+     * games and custom UIs where accessibility nodes are missing.
+     * Coordinates are in screen pixels. Safe — never throws on restricted screens.
+     */
+    fun tapByCoordinates(x: Int, y: Int): Boolean {
+        val root = rootInActiveWindow ?: return false
+        val bounds = Rect()
+        root.getBoundsInWindow(bounds)
+        if (bounds.width() <= 0 || bounds.height() <= 0) return false
+        // Clamp coordinates inside the visible window bounds
+        val clampedX = x.coerceIn(bounds.left, bounds.right - 1)
+        val clampedY = y.coerceIn(bounds.top, bounds.bottom - 1)
+        val path = Path().apply {
+            moveTo(clampedX.toFloat(), clampedY.toFloat())
+            lineTo(clampedX.toFloat(), clampedY.toFloat())
+        }
+        val stroke = GestureDescription.StrokeDescription(path, 0L, 120L)
+        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+        return runCatching { dispatchGesture(gesture, null, mainHandler) }.getOrDefault(false)
+    }
+
+    /**
+     * Coordinate-based swipe using dispatchGesture(). Fallback for scrollable
+     * content where accessibility scroll nodes are missing.
+     * Coordinates are in screen pixels. Safe — never throws on restricted screens.
+     */
+    fun swipeByCoordinates(x1: Int, y1: Int, x2: Int, y2: Int): Boolean {
+        val root = rootInActiveWindow ?: return false
+        val bounds = Rect()
+        root.getBoundsInWindow(bounds)
+        if (bounds.width() <= 0 || bounds.height() <= 0) return false
+        val clampedX1 = x1.coerceIn(bounds.left, bounds.right - 1).toFloat()
+        val clampedY1 = y1.coerceIn(bounds.top, bounds.bottom - 1).toFloat()
+        val clampedX2 = x2.coerceIn(bounds.left, bounds.right - 1).toFloat()
+        val clampedY2 = y2.coerceIn(bounds.top, bounds.bottom - 1).toFloat()
+        val path = Path().apply {
+            moveTo(clampedX1, clampedY1)
+            lineTo(clampedX2, clampedY2)
+        }
+        val stroke = GestureDescription.StrokeDescription(path, 0L, 400L)
+        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+        return runCatching { dispatchGesture(gesture, null, mainHandler) }.getOrDefault(false)
+    }
+
+    /**
+     * Retry helper for multi-step goals: retries [action] up to [maxRetries] times
+     * with [delayMs] backoff when it returns false (element not immediately visible
+     * after opening an app, etc.). Returns true on first success.
+     */
+    fun withRetry(maxRetries: Int = 3, delayMs: Long = 650, action: () -> Boolean): Boolean {
+        for (attempt in 1..maxRetries) {
+            if (action()) return true
+            if (attempt < maxRetries) {
+                try { Thread.sleep(delayMs) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
+            }
+        }
+        return false
     }
 
     /** Wraps the accessibility global action so callers get a Boolean, never a throw. */

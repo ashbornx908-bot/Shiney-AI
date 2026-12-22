@@ -65,7 +65,7 @@ fun YaadeinScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(Color(0xFF070B18), Color(0xFF0C1222))))
+            .background(brush = Brush.verticalGradient(ShineyCosmicGradient))
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp, vertical = 16.dp)
     ) {

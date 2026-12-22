@@ -1,0 +1,446 @@
+cat > ~/shiney-3point-upgrade.patch << 'PATCHEOF'
+diff --git a/app/src/main/java/com/shiney/actions/ScreenAgent.kt b/app/src/main/java/com/shiney/actions/ScreenAgent.kt
+index 06ef893..4e99827 100644
+--- a/app/src/main/java/com/shiney/actions/ScreenAgent.kt
++++ b/app/src/main/java/com/shiney/actions/ScreenAgent.kt
+@@ -65,16 +65,22 @@ object ScreenAgent {
+                     "OK"
+                 }
+                 "click" -> {
+-                    if (!acc.clickByText(value)) {
+-                        return say.ifBlank { "Screen par '$value' nahi mila." }
++                    val ok = acc.withRetry(maxRetries = 3, delayMs = 650) {
++                        acc.clickByText(value)
++                    }
++                    if (!ok) {
++                        return say.ifBlank { "Screen par '$value' nahi mila (3 retries ke baad bhi)." }
+                     }
+                     history.add("click($value)")
+                     delay(1200)
+                     "OK"
+                 }
+                 "type" -> {
+-                    if (!acc.typeText(value)) {
+-                        return say.ifBlank { "Koi input field focus mein nahi hai." }
++                    val ok = acc.withRetry(maxRetries = 3, delayMs = 650) {
++                        acc.typeText(value)
++                    }
++                    if (!ok) {
++                        return say.ifBlank { "Koi input field focus mein nahi hai (3 retries ke baad bhi)." }
+                     }
+                     history.add("type($value)")
+                     delay(900)
+diff --git a/app/src/main/java/com/shiney/actions/ShineyAccessibilityService.kt b/app/src/main/java/com/shiney/actions/ShineyAccessibilityService.kt
+index 53e88ba..3b761a0 100644
+--- a/app/src/main/java/com/shiney/actions/ShineyAccessibilityService.kt
++++ b/app/src/main/java/com/shiney/actions/ShineyAccessibilityService.kt
+@@ -15,6 +15,13 @@ import android.view.accessibility.AccessibilityNodeInfo
+  * Single accessibility front-end for all screen reading and phone automation.
+  * Every public entry point is null-safe on [rootInActiveWindow] and never throws
+  * when the service is disconnected or the active window has no content tree.
++ *
++ * Upgraded with:
++ * - [dumpScreenNodes]: emits clickable/editable nodes with text, contentDescription,
++ *   resourceId and center (x,y) bounds.
++ * - [tapByCoordinates] / [swipeByCoordinates]: gesture-based fallback for WebView,
++ *   Canvas, games and custom UIs where accessibility nodes are missing.
++ * - [withRetry]: multi-step retry helper (up to 3 retries, 500–800ms backoff).
+  */
+ class ShineyAccessibilityService : AccessibilityService() {
+ 
+@@ -70,6 +77,40 @@ class ShineyAccessibilityService : AccessibilityService() {
+         return if (items.isEmpty()) "(no readable elements)" else items.joinToString("\n")
+     }
+ 
++    /**
++     * Dumps all visible clickable/editable accessibility nodes with their
++     * text, content description, resource ID and center (x, y) bounds.
++     * Safe on restricted/system screens — returns an empty report instead of crashing.
++     */
++    fun dumpScreenNodes(maxItems: Int = 120): String {
++        val root = rootInActiveWindow ?: return "(no active window)"
++        val items = mutableListOf<String>()
++
++        fun walk(node: AccessibilityNodeInfo?, depth: Int) {
++            if (node == null || depth > 40 || items.size >= maxItems) return
++            val isInteractive = node.isClickable || node.isEditable || node.isFocusable
++            if (isInteractive) {
++                val text = node.text?.toString()?.trim() ?: ""
++                val description = node.contentDescription?.toString()?.trim() ?: ""
++                val resId = node.viewIdResourceName?.toString() ?: ""
++                val bounds = Rect()
++                node.getBoundsInScreen(bounds)
++                val cx = bounds.centerX()
++                val cy = bounds.centerY()
++                val label = text.ifEmpty { description }.ifEmpty { resId }.ifEmpty { "(unnamed)" }
++                val entry = "[${if (node.isEditable) "INPUT" else if (node.isClickable) "BTN" else "FOCUS"}] " +
++                    "${label.take(60)} | res=$resId | center=($cx,$cy)"
++                if (entry !in items) items.add(entry)
++            }
++            for (index in 0 until node.childCount) {
++                walk(node.getChild(index), depth + 1)
++            }
++        }
++
++        walk(root, 0)
++        return if (items.isEmpty()) "(no interactive nodes)" else items.joinToString("\n")
++    }
++
+     /** Taps the first matching text or content-description node, climbing to a clickable parent. */
+     fun clickByText(target: String): Boolean {
+         val value = target.trim()
+@@ -167,6 +208,66 @@ class ShineyAccessibilityService : AccessibilityService() {
+         return runCatching { dispatchGesture(gesture, null, mainHandler) }.getOrDefault(false)
+     }
+ 
++    /**
++     * Coordinate-based tap using dispatchGesture(). Fallback for WebView, Canvas,
++     * games and custom UIs where accessibility nodes are missing.
++     * Coordinates are in screen pixels. Safe — never throws on restricted screens.
++     */
++    fun tapByCoordinates(x: Int, y: Int): Boolean {
++        val root = rootInActiveWindow ?: return false
++        val bounds = Rect()
++        root.getBoundsInWindow(bounds)
++        if (bounds.width() <= 0 || bounds.height() <= 0) return false
++        // Clamp coordinates inside the visible window bounds
++        val clampedX = x.coerceIn(bounds.left, bounds.right - 1)
++        val clampedY = y.coerceIn(bounds.top, bounds.bottom - 1)
++        val path = Path().apply {
++            moveTo(clampedX.toFloat(), clampedY.toFloat())
++            lineTo(clampedX.toFloat(), clampedY.toFloat())
++        }
++        val stroke = GestureDescription.StrokeDescription(path, 0L, 120L)
++        val gesture = GestureDescription.Builder().addStroke(stroke).build()
++        return runCatching { dispatchGesture(gesture, null, mainHandler) }.getOrDefault(false)
++    }
++
++    /**
++     * Coordinate-based swipe using dispatchGesture(). Fallback for scrollable
++     * content where accessibility scroll nodes are missing.
++     * Coordinates are in screen pixels. Safe — never throws on restricted screens.
++     */
++    fun swipeByCoordinates(x1: Int, y1: Int, x2: Int, y2: Int): Boolean {
++        val root = rootInActiveWindow ?: return false
++        val bounds = Rect()
++        root.getBoundsInWindow(bounds)
++        if (bounds.width() <= 0 || bounds.height() <= 0) return false
++        val clampedX1 = x1.coerceIn(bounds.left, bounds.right - 1).toFloat()
++        val clampedY1 = y1.coerceIn(bounds.top, bounds.bottom - 1).toFloat()
++        val clampedX2 = x2.coerceIn(bounds.left, bounds.right - 1).toFloat()
++        val clampedY2 = y2.coerceIn(bounds.top, bounds.bottom - 1).toFloat()
++        val path = Path().apply {
++            moveTo(clampedX1, clampedY1)
++            lineTo(clampedX2, clampedY2)
++        }
++        val stroke = GestureDescription.StrokeDescription(path, 0L, 400L)
++        val gesture = GestureDescription.Builder().addStroke(stroke).build()
++        return runCatching { dispatchGesture(gesture, null, mainHandler) }.getOrDefault(false)
++    }
++
++    /**
++     * Retry helper for multi-step goals: retries [action] up to [maxRetries] times
++     * with [delayMs] backoff when it returns false (element not immediately visible
++     * after opening an app, etc.). Returns true on first success.
++     */
++    fun withRetry(maxRetries: Int = 3, delayMs: Long = 650, action: () -> Boolean): Boolean {
++        for (attempt in 1..maxRetries) {
++            if (action()) return true
++            if (attempt < maxRetries) {
++                try { Thread.sleep(delayMs) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
++            }
++        }
++        return false
++    }
++
+     /** Wraps the accessibility global action so callers get a Boolean, never a throw. */
+     fun performGlobal(action: Int): Boolean =
+         runCatching { performGlobalAction(action) }.getOrDefault(false)
+@@ -185,4 +286,4 @@ class ShineyAccessibilityService : AccessibilityService() {
+     fun goHome(): Boolean = performGlobal(AccessibilityService.GLOBAL_ACTION_HOME)
+ 
+     fun openRecents(): Boolean = performGlobal(AccessibilityService.GLOBAL_ACTION_RECENTS)
+-}
+\ No newline at end of file
++}
+diff --git a/app/src/main/java/com/shiney/ai/ShineyToolExecutor.kt b/app/src/main/java/com/shiney/ai/ShineyToolExecutor.kt
+index 64b41e6..57eb4d2 100644
+--- a/app/src/main/java/com/shiney/ai/ShineyToolExecutor.kt
++++ b/app/src/main/java/com/shiney/ai/ShineyToolExecutor.kt
+@@ -78,6 +78,34 @@ class ShineyToolExecutor(private val context: Context) {
+                 "Screenshot capture requires Android 10 or newer."
+             }
+         }
++        "tap_at" -> {
++            val x = args.optInt("x", -1)
++            val y = args.optInt("y", -1)
++            if (x < 0 || y < 0) "error: tap_at needs x and y coordinates"
++            else {
++                val ok = ShineyAccessibilityService.instance?.tapByCoordinates(x, y) == true
++                if (ok) "Tapped at ($x, $y)."
++                else "Could not tap at ($x, $y); accessibility service band hai."
++            }
++        }
++        "swipe_to" -> {
++            val x1 = args.optInt("x1", -1)
++            val y1 = args.optInt("y1", -1)
++            val x2 = args.optInt("x2", -1)
++            val y2 = args.optInt("y2", -1)
++            if (x1 < 0 || y1 < 0 || x2 < 0 || y2 < 0) "error: swipe_to needs x1, y1, x2 and y2 coordinates"
++            else {
++                val ok = ShineyAccessibilityService.instance?.swipeByCoordinates(x1, y1, x2, y2) == true
++                if (ok) "Swiped from ($x1, $y1) to ($x2, $y2)."
++                else "Could not swipe; accessibility service band hai."
++            }
++        }
++        "read_nodes" -> {
++            val nodes = ShineyAccessibilityService.instance?.dumpScreenNodes(120)
++            if (nodes.isNullOrBlank() || nodes == "(no active window)" || nodes == "(no interactive nodes)") {
++                "No interactive accessibility nodes found; service may be off or screen restricted."
++            } else nodes
++        }
+         else -> "error: unknown tool '$name'"
+     }
+ 
+diff --git a/app/src/main/java/com/shiney/ai/ShineyTools.kt b/app/src/main/java/com/shiney/ai/ShineyTools.kt
+index c197662..fb8c4b6 100644
+--- a/app/src/main/java/com/shiney/ai/ShineyTools.kt
++++ b/app/src/main/java/com/shiney/ai/ShineyTools.kt
+@@ -5,12 +5,24 @@ import org.json.JSONObject
+ 
+ object ShineyTools {
+ 
++    // Valid Gemini FunctionDeclaration Schema Type enum values
++    private const val TYPE_STRING = "STRING"
++    private const val TYPE_OBJECT = "OBJECT"
++    private const val TYPE_INTEGER = "INTEGER"
++    private const val TYPE_NUMBER = "NUMBER"
++    private const val TYPE_BOOLEAN = "BOOLEAN"
++    private const val TYPE_ARRAY = "ARRAY"
++
+     fun declarations(): JSONArray = JSONArray()
+         .put(
+             declaration(
+                 "open_app",
+                 "Open an installed app by visible name or package name (for example WhatsApp, Settings, YouTube, Camera, Chrome).",
+-                prop("STRING", "App name or package name."),
++                parameters(
++                    properties(
++                        "app_name" to prop(TYPE_STRING, "App name or package name.")
++                    )
++                ),
+                 listOf("app_name")
+             )
+         )
+@@ -18,7 +30,11 @@ object ShineyTools {
+             declaration(
+                 "open_website",
+                 "Open a website or URL in the default browser.",
+-                prop("STRING", "URL or domain, for example example.com."),
++                parameters(
++                    properties(
++                        "url" to prop(TYPE_STRING, "URL or domain, for example example.com.")
++                    )
++                ),
+                 listOf("url")
+             )
+         )
+@@ -26,7 +42,11 @@ object ShineyTools {
+             declaration(
+                 "web_search",
+                 "Search Google for any query.",
+-                prop("STRING", "Search query."),
++                parameters(
++                    properties(
++                        "query" to prop(TYPE_STRING, "Search query.")
++                    )
++                ),
+                 listOf("query")
+             )
+         )
+@@ -34,7 +54,11 @@ object ShineyTools {
+             declaration(
+                 "search_youtube",
+                 "Open YouTube search results for a query.",
+-                prop("STRING", "YouTube search query."),
++                parameters(
++                    properties(
++                        "query" to prop(TYPE_STRING, "YouTube search query.")
++                    )
++                ),
+                 listOf("query")
+             )
+         )
+@@ -42,7 +66,7 @@ object ShineyTools {
+             declaration(
+                 "read_screen",
+                 "Read visible text, buttons, input fields and other UI elements on the current screen.",
+-                JSONObject(),
++                parameters(),
+                 emptyList()
+             )
+         )
+@@ -50,7 +74,11 @@ object ShineyTools {
+             declaration(
+                 "click_text",
+                 "Tap a button, link, or text by its visible label or content description.",
+-                prop("STRING", "Text or content description to tap."),
++                parameters(
++                    properties(
++                        "text" to prop(TYPE_STRING, "Text or content description to tap.")
++                    )
++                ),
+                 listOf("text")
+             )
+         )
+@@ -58,7 +86,11 @@ object ShineyTools {
+             declaration(
+                 "type_text",
+                 "Type text into the focused input field or the first editable field on screen.",
+-                prop("STRING", "Text to type."),
++                parameters(
++                    properties(
++                        "text" to prop(TYPE_STRING, "Text to type.")
++                    )
++                ),
+                 listOf("text")
+             )
+         )
+@@ -66,7 +98,11 @@ object ShineyTools {
+             declaration(
+                 "scroll_screen",
+                 "Scroll the current screen up or down.",
+-                prop("STRING", "Direction: up or down."),
++                parameters(
++                    properties(
++                        "direction" to prop(TYPE_STRING, "Direction: up or down.")
++                    )
++                ),
+                 listOf("direction")
+             )
+         )
+@@ -74,7 +110,7 @@ object ShineyTools {
+             declaration(
+                 "press_back",
+                 "Press the Android Back button.",
+-                JSONObject(),
++                parameters(),
+                 emptyList()
+             )
+         )
+@@ -82,7 +118,7 @@ object ShineyTools {
+             declaration(
+                 "press_home",
+                 "Press the Android Home button.",
+-                JSONObject(),
++                parameters(),
+                 emptyList()
+             )
+         )
+@@ -90,14 +126,64 @@ object ShineyTools {
+             declaration(
+                 "take_screenshot",
+                 "Capture a screenshot using the accessibility service.",
+-                JSONObject(),
++                parameters(),
++                emptyList()
++            )
++        )
++        .put(
++            declaration(
++                "tap_at",
++                "Tap at exact screen coordinates (x, y). Fallback for WebView, Canvas, games or custom UIs where accessibility nodes are missing. Coordinates are in screen pixels.",
++                parameters(
++                    properties(
++                        "x" to prop(TYPE_INTEGER, "X coordinate in screen pixels."),
++                        "y" to prop(TYPE_INTEGER, "Y coordinate in screen pixels.")
++                    )
++                ),
++                listOf("x", "y")
++            )
++        )
++        .put(
++            declaration(
++                "swipe_to",
++                "Swipe from one screen coordinate to another. Fallback for scrollable content where accessibility scroll nodes are missing. Coordinates are in screen pixels.",
++                parameters(
++                    properties(
++                        "x1" to prop(TYPE_INTEGER, "Start X coordinate in screen pixels."),
++                        "y1" to prop(TYPE_INTEGER, "Start Y coordinate in screen pixels."),
++                        "x2" to prop(TYPE_INTEGER, "End X coordinate in screen pixels."),
++                        "y2" to prop(TYPE_INTEGER, "End Y coordinate in screen pixels.")
++                    )
++                ),
++                listOf("x1", "y1", "x2", "y2")
++            )
++        )
++        .put(
++            declaration(
++                "read_nodes",
++                "Dump all visible clickable/editable accessibility nodes with text, content description, resource ID and center (x,y) bounds. Useful for discovering screen elements when text-based search fails.",
++                parameters(),
+                 emptyList()
+             )
+         )
+ 
++    /** Builds a Schema property node with a proper Type enum value, never raw strings. */
+     private fun prop(type: String, description: String): JSONObject =
+-        JSONObject().put("type", type).put("description", description)
++        JSONObject()
++            .put("type", type)
++            .put("description", description)
++
++    /** Builds a properties JSONObject from name -> schema pairs. */
++    private fun properties(vararg pairs: Pair<String, JSONObject>): JSONObject =
++        JSONObject().apply { pairs.forEach { (k, v) -> put(k, v) } }
++
++    /** Builds the parameters Schema object: { type: "OBJECT", properties: {...}, required: [...] } */
++    private fun parameters(properties: JSONObject = JSONObject()): JSONObject =
++        JSONObject()
++            .put("type", TYPE_OBJECT)
++            .put("properties", properties)
+ 
++    /** Builds a single FunctionDeclaration matching the generativelanguage v1beta schema. */
+     private fun declaration(
+         name: String,
+         description: String,
+@@ -108,12 +194,14 @@ object ShineyTools {
+             .put("name", name)
+             .put("description", description)
+         if (properties.length() > 0) {
+-            val parameters = JSONObject()
+-                .put("type", "OBJECT")
++            val parametersObj = JSONObject()
++                .put("type", TYPE_OBJECT)
+                 .put("properties", properties)
+-            if (required.isNotEmpty()) parameters.put("required", JSONArray(required))
+-            obj.put("parameters", parameters)
++            if (required.isNotEmpty()) {
++                parametersObj.put("required", JSONArray(required))
++            }
++            obj.put("parameters", parametersObj)
+         }
+         return obj
+     }
+-}
+\ No newline at end of file
++}
+diff --git a/app/src/main/java/com/shiney/overlay/CharacterAvatarView.kt b/app/src/main/java/com/shiney/overlay/CharacterAvatarView.kt
+index 9a848fd..8540487 100644
+--- a/app/src/main/java/com/shiney/overlay/CharacterAvatarView.kt
++++ b/app/src/main/java/com/shiney/overlay/CharacterAvatarView.kt
+@@ -131,29 +131,29 @@ class CharacterAvatarView(context: Context) : View(context) {
+ 
+     private fun colorsFor(state: ShineyState): IntArray = when (state) {
+         ShineyState.IDLE -> intArrayOf(
+-            Color.parseColor("#38E1F5"),
+-            Color.parseColor("#FFC857"),
+-            Color.parseColor("#9B5CFF")
++            0xff22d3ee.toInt(),   // neon cyan
++            0xff8b5cf6.toInt(),   // neon violet
++            0xfffbbf24.toInt()    // soft gold
+         )
+         ShineyState.LISTENING -> intArrayOf(
+-            Color.parseColor("#4F7CFF"),
+-            Color.parseColor("#38E1F5"),
+- 

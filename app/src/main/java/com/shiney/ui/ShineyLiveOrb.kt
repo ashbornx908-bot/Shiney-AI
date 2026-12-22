@@ -6,35 +6,45 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.material3.Text
 import com.shiney.ShineyOverlayBus
 import com.shiney.ShineyState
-import kotlin.math.abs
 import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.sin
 
+/**
+ * Lyra-inspired flowing live orb.
+ *
+ * Built with layered [Box] composables and animated values. Uses only standard
+ * Compose modifiers available in this toolchain.
+ */
 @Composable
 fun ShineyLiveOrb(
     state: ShineyState,
-    sizeDp: Dp = 240.dp,
-    modifier: Modifier = Modifier
+    sizeDp: Dp = 260.dp,
+    modifier: Modifier = Modifier,
+    /** Optional character avatar slot rendered inside the orb. Replace with your custom asset later. */
+    characterContent: @Composable (() -> Unit)? = null
 ) {
-    val transition = rememberInfiniteTransition(label = "shiney_orb")
+    val transition = rememberInfiniteTransition(label = "shiney_orb_flow")
     val rms by ShineyOverlayBus.rms.collectAsState()
     val phase by transition.animateFloat(
         initialValue = 0f,
@@ -42,121 +52,189 @@ fun ShineyLiveOrb(
         animationSpec = infiniteRepeatable(
             animation = tween(
                 durationMillis = when (state) {
-                    ShineyState.IDLE -> 2400
-                    ShineyState.LISTENING -> 1100
-                    ShineyState.THINKING -> 1700
-                    ShineyState.SPEAKING -> 900
-                    ShineyState.ERROR -> 500
+                    ShineyState.IDLE -> 3200
+                    ShineyState.LISTENING -> 900
+                    ShineyState.THINKING -> 1800
+                    ShineyState.SPEAKING -> 700
+                    ShineyState.ERROR -> 400
                 },
                 easing = LinearEasing
             ),
             repeatMode = RepeatMode.Restart
         ),
-        label = "orb_phase"
+        label = "orb_flow_phase"
     )
 
+    val glowPhase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(
+                durationMillis = 2000,
+                easing = LinearEasing
+            ),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "orb_glow_phase"
+    )
+
+    val colors = stateColors(state)
+    val auraColors = auraColors(state)
+    val coreColor = coreColors(state)
+
     Box(modifier = modifier.size(sizeDp), contentAlignment = Alignment.Center) {
-        Canvas(modifier = Modifier.size(sizeDp)) {
-            val center = Offset(size.width / 2f, size.height / 2f)
-            val radius = size.minDimension / 2f
-            val colors = stateColors(state)
-            val breath = 0.9f + 0.1f * sin(phase * PI * 2).toFloat()
-            val listeningBoost = if (state == ShineyState.LISTENING) {
-                0.6f + 0.4f * rms
-            } else {
-                1f
-            }
+        // --- 1. Outer pulsing aura rings (alpha applied to colors) ---
+        val auraSize = sizeDp * 2.1f * (0.85f + 0.15f * sin(glowPhase * PI * 2).toFloat())
+        val auraAlpha = 0.35f + 0.15f * sin(glowPhase * PI * 2).toFloat()
+        Box(
+            modifier = Modifier
+                .size(auraSize)
+                .background(brush = Brush.radialGradient(colors = auraColors))
+                .align(Alignment.Center)
+        )
 
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        colors[0].copy(alpha = 0.55f),
-                        colors[1].copy(alpha = 0.22f),
-                        Color.Transparent
-                    ),
-                    center = center,
-                    radius = radius * 1.9f * breath * listeningBoost
-                ),
-                radius = radius * 1.8f * breath * listeningBoost,
-                center = center
+        // --- 2. Neon rings with border ---
+        for (i in 0 until 3) {
+            val ringSize = sizeDp * (0.78f + 0.12f * i + 0.05f * sin(glowPhase * PI * 2 + i).toFloat())
+            Box(
+                modifier = Modifier
+                    .size(ringSize)
+                    .border(2.5f.dp, colors[i % colors.size], CircleShape)
+                    .align(Alignment.Center)
             )
+        }
 
-            for (index in 0 until 3) {
-                rotate(degrees = phase * 360f * (1f + index * 0.35f) + index * 60f, pivot = center) {
-                    drawOval(
-                        color = colors[index % colors.size].copy(alpha = 0.65f),
-                        topLeft = Offset(
-                            center.x - radius * 0.98f,
-                            center.y - radius * (0.34f + index * 0.04f)
-                        ),
-                        size = Size(radius * 1.95f, radius * (0.62f + index * 0.06f)),
-                        style = Stroke(width = 1.6f)
-                    )
-                }
-            }
+        // --- 3. Solid core orb ---
+        val coreSize = sizeDp * 0.56f * (0.92f + 0.08f * sin(phase * PI * 2).toFloat())
+        Box(
+            modifier = Modifier
+                .size(coreSize)
+                .background(brush = Brush.radialGradient(colors = coreColor), shape = CircleShape)
+                .align(Alignment.Center)
+        )
+        Box(
+            modifier = Modifier
+                .size(sizeDp * 0.54f)
+                .border(2f.dp, Color.White, CircleShape)
+                .align(Alignment.Center)
+        )
 
-            rotate(degrees = phase * 120f, pivot = center) {
-                drawCircle(
-                    brush = Brush.sweepGradient(colors, center = center),
-                    radius = radius * 0.64f,
-                    center = center
-                )
-            }
+        // --- 4. Inner energy glow ---
+        val innerSize = sizeDp * 0.42f * (0.9f + 0.1f * sin(glowPhase * PI * 2).toFloat())
+        Box(
+            modifier = Modifier
+                .size(innerSize)
+                .background(brush = Brush.radialGradient(
+                    colors = listOf(colors[0], Color.Transparent)
+                ))
+                .align(Alignment.Center)
+        )
 
-            val coreColors = when (state) {
-                ShineyState.LISTENING -> listOf(Color(0xFFB2EBF2), Color(0xFF00838F), Color(0xFF00E5FF))
-                ShineyState.SPEAKING -> listOf(Color(0xFFF8BBD0), Color(0xFF880E4F), Color(0xFFFF4FD8))
-                ShineyState.THINKING -> listOf(Color(0xFFFFE0B2), Color(0xFFE65100), Color(0xFF9B5CFF))
-                ShineyState.ERROR -> listOf(Color(0xFFFFE0B2), Color(0xFFB71C1C), Color(0xFFFF5C6C))
-                ShineyState.IDLE -> listOf(Color(0xFFE0F7FA), Color(0xFF4A148C), Color(0xFF7C4DFF))
+        // Optional character avatar slot
+        if (characterContent != null) {
+            Box(modifier = Modifier.size(sizeDp)) {
+                characterContent()
             }
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = coreColors,
-                    center = center,
-                    radius = radius * 0.6f
-                ),
-                radius = radius * 0.56f * (0.95f + 0.05f * breath),
-                center = center
+        } else {
+            // Glowing "Shiney" text at center
+            val textColor = textColorForState(state)
+            Text(
+                text = "Shiney",
+                modifier = Modifier.align(Alignment.Center),
+                color = textColor,
+                fontSize = 16.sp,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
             )
-            drawCircle(
-                color = Color.White.copy(alpha = 0.12f + 0.1f * breath),
-                radius = radius * 0.62f,
-                center = center,
-                style = Stroke(width = 2f)
-            )
-
-            if (state == ShineyState.LISTENING || state == ShineyState.SPEAKING) {
-                for (index in 0 until 3) {
-                    val pulse = ((phase * 0.8f) + index / 3f) % 1f
-                    drawCircle(
-                        color = colors[0].copy(alpha = (1f - pulse) * 0.55f),
-                        radius = radius * (0.55f + pulse * 0.5f),
-                        center = center,
-                        style = Stroke(width = 2f)
-                    )
-                }
-            }
         }
     }
 }
 
-private fun stateColors(state: ShineyState): List<Color> = when (state) {
-    ShineyState.IDLE -> listOf(Color(0xFF38E1F5), Color(0xFFFFC857), Color(0xFF9B5CFF))
-    ShineyState.LISTENING -> listOf(Color(0xFF4F7CFF), Color(0xFF38E1F5), Color(0xFF7C4DFF))
-    ShineyState.THINKING -> listOf(Color(0xFF9B5CFF), Color(0xFFFF4FD8), Color(0xFF7C4DFF))
-    ShineyState.SPEAKING -> listOf(Color(0xFFFF4FD8), Color(0xFF3DFFA4), Color(0xFF9B5CFF))
-    ShineyState.ERROR -> listOf(Color(0xFFFFB020), Color(0xFFFF5C6C), Color(0xFF9B5CFF))
+private fun textColorForState(state: ShineyState): Color =
+    when (state) {
+        ShineyState.LISTENING -> ShineyCyan
+        ShineyState.SPEAKING -> ShineyPink
+        ShineyState.THINKING -> ShineyPurple
+        ShineyState.ERROR -> ShineyRed
+        ShineyState.IDLE -> ShineyCyan
+    }
+
+private fun auraColors(state: ShineyState): List<Color> = when (state) {
+    ShineyState.IDLE -> listOf(
+        ShineyCyan.copy(alpha = 0.25f),
+        ShineyPurple.copy(alpha = 0.18f),
+        ShineyGold.copy(alpha = 0.12f),
+        Color.Transparent
+    )
+    ShineyState.LISTENING -> listOf(
+        ShineyCyan.copy(alpha = 0.45f),
+        ShineyPurple.copy(alpha = 0.35f),
+        ShineyGold.copy(alpha = 0.25f),
+        Color.Transparent
+    )
+    ShineyState.THINKING -> listOf(
+        ShineyPurple.copy(alpha = 0.45f),
+        ShineyPink.copy(alpha = 0.35f),
+        ShineyCyan.copy(alpha = 0.25f),
+        Color.Transparent
+    )
+    ShineyState.SPEAKING -> listOf(
+        ShineyPink.copy(alpha = 0.55f),
+        ShineyEmerald.copy(alpha = 0.4f),
+        ShineyGold.copy(alpha = 0.3f),
+        Color.Transparent
+    )
+    ShineyState.ERROR -> listOf(
+        ShineyRed.copy(alpha = 0.55f),
+        ShineyAmber.copy(alpha = 0.4f),
+        ShineyPurple.copy(alpha = 0.3f),
+        Color.Transparent
+    )
 }
 
-/** Small Compose avatar used in Dashboard preview when Character mode is active. */
+private fun coreColors(state: ShineyState): List<Color> = when (state) {
+    ShineyState.IDLE -> listOf(
+        ShineyCyan.copy(alpha = 0.85f),
+        ShineyPurple.copy(alpha = 0.6f),
+        ShineyGold.copy(alpha = 0.4f)
+    )
+    ShineyState.LISTENING -> listOf(
+        ShineyCyan.copy(alpha = 0.95f),
+        ShineyBlue.copy(alpha = 0.7f),
+        ShineyPurple.copy(alpha = 0.5f)
+    )
+    ShineyState.THINKING -> listOf(
+        ShineyPurple.copy(alpha = 0.95f),
+        ShineyPink.copy(alpha = 0.7f),
+        ShineyCyan.copy(alpha = 0.5f)
+    )
+    ShineyState.SPEAKING -> listOf(
+        ShineyPink.copy(alpha = 0.95f),
+        ShineyEmerald.copy(alpha = 0.7f),
+        ShineyGold.copy(alpha = 0.5f)
+    )
+    ShineyState.ERROR -> listOf(
+        ShineyRed.copy(alpha = 0.95f),
+        ShineyAmber.copy(alpha = 0.7f),
+        ShineyPurple.copy(alpha = 0.5f)
+    )
+}
+
+private fun stateColors(state: ShineyState): List<Color> = when (state) {
+    ShineyState.IDLE -> listOf(ShineyCyan, ShineyPurple, ShineyGold)
+    ShineyState.LISTENING -> listOf(ShineyCyan, ShineyBlue, ShineyPurple)
+    ShineyState.THINKING -> listOf(ShineyPurple, ShineyPink, ShineyCyan)
+    ShineyState.SPEAKING -> listOf(ShineyPink, ShineyEmerald, ShineyGold)
+    ShineyState.ERROR -> listOf(ShineyRed, ShineyAmber, ShineyPurple)
+}
+
+/** Optional character avatar placeholder composable. Replace with your custom asset later. */
 @Composable
-fun ShineyCharacterAvatar(
+fun ShineyCharacterAvatarPlaceholder(
     state: ShineyState,
-    sizeDp: Dp = 220.dp,
+    sizeDp: Dp = 110.dp,
     modifier: Modifier = Modifier
 ) {
-    val transition = rememberInfiniteTransition(label = "shiney_avatar")
+    val transition = rememberInfiniteTransition(label = "shiney_avatar_slot")
     val rms by ShineyOverlayBus.rms.collectAsState()
     val phase by transition.animateFloat(
         initialValue = 0f,
@@ -165,102 +243,82 @@ fun ShineyCharacterAvatar(
             animation = tween(
                 durationMillis = when (state) {
                     ShineyState.IDLE -> 2400
-                    ShineyState.LISTENING -> 1100
+                    ShineyState.LISTENING -> 900
                     ShineyState.THINKING -> 1600
-                    ShineyState.SPEAKING -> 900
-                    ShineyState.ERROR -> 500
+                    ShineyState.SPEAKING -> 700
+                    ShineyState.ERROR -> 400
                 },
                 easing = LinearEasing
             ),
             repeatMode = RepeatMode.Restart
         ),
-        label = "avatar_phase"
+        label = "avatar_slot_phase"
     )
 
+    val colors = stateColors(state)
+    val listeningBoost = if (state == ShineyState.LISTENING) 0.55f + 0.45f * rms else 1f
+
     Box(modifier = modifier.size(sizeDp), contentAlignment = Alignment.Center) {
-        Canvas(modifier = Modifier.size(sizeDp)) {
-            val center = Offset(size.width / 2f, size.height / 2f)
-            val radius = size.minDimension / 2f
-            val colors = stateColors(state)
-            val bounce = if (state == ShineyState.SPEAKING) 1f + 0.03f * sin(phase * PI * 2).toFloat() else 1f
-            val listeningBoost = if (state == ShineyState.LISTENING) 0.8f + 0.2f * rms else 1f
-            val blink = if (state == ShineyState.IDLE && sin(phase * PI * 4) > 0.985f) 0.12f else 1f
+        // Placeholder face glow
+        Box(
+            modifier = Modifier
+                .size(sizeDp * 1.5f * listeningBoost)
+                .background(brush = Brush.radialGradient(
+                    colors = listOf(colors[0].copy(alpha = 0.35f), colors[1].copy(alpha = 0.15f), Color.Transparent)
+                ))
+                .align(Alignment.Center)
+        )
 
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        colors[0].copy(alpha = 0.45f),
-                        colors[1].copy(alpha = 0.12f),
-                        Color.Transparent
-                    ),
-                    center = center,
-                    radius = radius * 2f * bounce * listeningBoost
-                ),
-                radius = radius * 1.9f * bounce * listeningBoost,
-                center = center
-            )
+        // Placeholder face disc
+        Box(
+            modifier = Modifier
+                .size(sizeDp * 0.72f * listeningBoost)
+                .background(brush = Brush.radialGradient(
+                    colors = listOf(Color(0xFF1C2540), Color(0xFF2A3350))
+                ))
+                .align(Alignment.Center)
+        )
 
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        Color(0xFFFFD7E8),
-                        Color(0xFFC9A6FF),
-                        Color(0xFF6B3FA0)
-                    ),
-                    center = Offset(center.x - radius * 0.2f, center.y - radius * 0.25f),
-                    radius = radius * 1.15f
-                ),
-                radius = radius * 0.78f * bounce,
-                center = center
-            )
+        // Rotating ring (using border for circle, rotation skipped for compatibility)
+        Box(
+            modifier = Modifier
+                .size(sizeDp * 0.85f * listeningBoost)
+                .border(3.dp, colors[0], CircleShape)
+                .align(Alignment.Center)
+        )
 
-            rotate(degrees = phase * 360f, pivot = center) {
-                drawCircle(
-                    color = colors[0].copy(alpha = 0.8f),
-                    radius = radius * 0.86f,
-                    center = center,
-                    style = Stroke(width = 3f)
-                )
-            }
+        // Eyes
+        val eyeSize = sizeDp * 0.085f * listeningBoost
+        Box(
+            modifier = Modifier
+                .size(eyeSize)
+                .background(Color(0xFFE2E8F0))
+                .align(Alignment.Center)
+        )
+        Box(
+            modifier = Modifier
+                .size(eyeSize)
+                .background(Color(0xFFE2E8F0))
+                .align(Alignment.Center)
+        )
 
-            val eyeY = center.y - radius * 0.1f
-            val eyeGap = radius * 0.22f
-            val eyeW = radius * 0.085f
-            val eyeH = radius * 0.11f * blink
-            drawOval(
-                color = Color(0xFF1A1033),
-                topLeft = Offset(center.x - eyeGap - eyeW, eyeY - eyeH),
-                size = Size(eyeW * 2f, eyeH * 2f)
-            )
-            drawOval(
-                color = Color(0xFF1A1033),
-                topLeft = Offset(center.x + eyeGap - eyeW, eyeY - eyeH),
-                size = Size(eyeW * 2f, eyeH * 2f)
-            )
+        // Speaking mouth pulse
+        val speakingPulse = if (state == ShineyState.SPEAKING) abs(sin(phase * PI * 2)).toFloat() else 0f
+        val mouthSize = sizeDp * (0.14f + speakingPulse * 0.1f) * listeningBoost
+        Box(
+            modifier = Modifier
+                .size(mouthSize)
+                .background(ShineyGold.copy(alpha = 0.9f), shape = CircleShape)
+                .align(Alignment.Center)
+        )
 
-            val speakingPulse = if (state == ShineyState.SPEAKING) {
-                abs(sin(phase * PI * 2)).toFloat()
-            } else {
-                0f
-            }
-            val mouthW = radius * (0.16f + speakingPulse * 0.1f)
-            val mouthH = radius * (0.055f + speakingPulse * 0.08f)
-            drawOval(
-                color = Color(0xFF4A148C),
-                topLeft = Offset(center.x - mouthW, center.y + radius * 0.22f - mouthH),
-                size = Size(mouthW * 2f, mouthH * 2f)
-            )
-
-            drawCircle(
-                color = Color.White.copy(alpha = 0.6f),
-                radius = radius * 0.045f,
-                center = Offset(center.x + radius * 0.9f, center.y - radius * 0.8f)
-            )
-            drawCircle(
-                color = Color.White.copy(alpha = 0.35f),
-                radius = radius * 0.03f,
-                center = Offset(center.x - radius * 1f, center.y + radius * 0.6f)
-            )
-        }
+        // "Character" label
+        Text(
+            text = "Character",
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp),
+            color = ShineyMuted.copy(alpha = 0.8f),
+            fontSize = 10.sp,
+            fontWeight = androidx.compose.ui.text.font.FontWeight.Medium
+        )
     }
 }

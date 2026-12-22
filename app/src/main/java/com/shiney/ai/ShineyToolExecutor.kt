@@ -78,6 +78,34 @@ class ShineyToolExecutor(private val context: Context) {
                 "Screenshot capture requires Android 10 or newer."
             }
         }
+        "tap_at" -> {
+            val x = args.optInt("x", -1)
+            val y = args.optInt("y", -1)
+            if (x < 0 || y < 0) "error: tap_at needs x and y coordinates"
+            else {
+                val ok = ShineyAccessibilityService.instance?.tapByCoordinates(x, y) == true
+                if (ok) "Tapped at ($x, $y)."
+                else "Could not tap at ($x, $y); accessibility service band hai."
+            }
+        }
+        "swipe_to" -> {
+            val x1 = args.optInt("x1", -1)
+            val y1 = args.optInt("y1", -1)
+            val x2 = args.optInt("x2", -1)
+            val y2 = args.optInt("y2", -1)
+            if (x1 < 0 || y1 < 0 || x2 < 0 || y2 < 0) "error: swipe_to needs x1, y1, x2 and y2 coordinates"
+            else {
+                val ok = ShineyAccessibilityService.instance?.swipeByCoordinates(x1, y1, x2, y2) == true
+                if (ok) "Swiped from ($x1, $y1) to ($x2, $y2)."
+                else "Could not swipe; accessibility service band hai."
+            }
+        }
+        "read_nodes" -> {
+            val nodes = ShineyAccessibilityService.instance?.dumpScreenNodes(120)
+            if (nodes.isNullOrBlank() || nodes == "(no active window)" || nodes == "(no interactive nodes)") {
+                "No interactive accessibility nodes found; service may be off or screen restricted."
+            } else nodes
+        }
         else -> "error: unknown tool '$name'"
     }
 

@@ -65,16 +65,22 @@ object ScreenAgent {
                     "OK"
                 }
                 "click" -> {
-                    if (!acc.clickByText(value)) {
-                        return say.ifBlank { "Screen par '$value' nahi mila." }
+                    val ok = acc.withRetry(maxRetries = 3, delayMs = 650) {
+                        acc.clickByText(value)
+                    }
+                    if (!ok) {
+                        return say.ifBlank { "Screen par '$value' nahi mila (3 retries ke baad bhi)." }
                     }
                     history.add("click($value)")
                     delay(1200)
                     "OK"
                 }
                 "type" -> {
-                    if (!acc.typeText(value)) {
-                        return say.ifBlank { "Koi input field focus mein nahi hai." }
+                    val ok = acc.withRetry(maxRetries = 3, delayMs = 650) {
+                        acc.typeText(value)
+                    }
+                    if (!ok) {
+                        return say.ifBlank { "Koi input field focus mein nahi hai (3 retries ke baad bhi)." }
                     }
                     history.add("type($value)")
                     delay(900)

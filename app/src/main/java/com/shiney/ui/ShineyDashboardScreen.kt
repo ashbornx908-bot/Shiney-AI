@@ -148,7 +148,9 @@ fun ShineyDashboardScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(Color(0xFF070B18), Color(0xFF0C1222))))
+            .background(
+                brush = Brush.verticalGradient(ShineyCosmicGradient)
+            )
     ) {
         TopBar(
             hasGeminiKey = hasGeminiKey,
@@ -175,7 +177,10 @@ fun ShineyDashboardScreen(
             PreviewCard(
                 state = state,
                 characterMode = characterMode,
-                overlayRunning = overlayRunning
+                overlayRunning = overlayRunning,
+                characterContent = if (characterMode) {
+                    @Composable { ShineyCharacterAvatarPlaceholder(state = state, sizeDp = 130.dp) }
+                } else null
             )
 
             Spacer(Modifier.height(14.dp))
@@ -366,7 +371,8 @@ private fun TopBar(
 private fun PreviewCard(
     state: ShineyState,
     characterMode: Boolean,
-    overlayRunning: Boolean
+    overlayRunning: Boolean,
+    characterContent: @Composable (() -> Unit)? = null
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -395,11 +401,11 @@ private fun PreviewCard(
                             )
                         )
                 )
-                if (characterMode) {
-                    ShineyCharacterAvatar(state = state, sizeDp = 220.dp)
-                } else {
-                    ShineyLiveOrb(state = state, sizeDp = 220.dp)
-                }
+                ShineyLiveOrb(
+                    state = state,
+                    sizeDp = 220.dp,
+                    characterContent = characterContent
+                )
             }
             Text(
                 text = if (characterMode) "Character avatar" else "Live orb",

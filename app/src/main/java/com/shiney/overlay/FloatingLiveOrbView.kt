@@ -130,29 +130,29 @@ class FloatingLiveOrbView(context: Context) : View(context) {
 
     private fun colorsFor(state: ShineyState): IntArray = when (state) {
         ShineyState.IDLE -> intArrayOf(
-            Color.parseColor("#38E1F5"),
-            Color.parseColor("#FFC857"),
-            Color.parseColor("#9B5CFF")
+            0xff22d3ee.toInt(),   // neon cyan
+            0xff8b5cf6.toInt(),   // neon violet
+            0xfffbbf24.toInt()    // soft gold
         )
         ShineyState.LISTENING -> intArrayOf(
-            Color.parseColor("#4F7CFF"),
-            Color.parseColor("#38E1F5"),
-            Color.parseColor("#7C4DFF")
+            0xff3b82f6.toInt(),   // soft blue
+            0xff22d3ee.toInt(),   // neon cyan
+            0xff8b5cf6.toInt()    // neon violet
         )
         ShineyState.THINKING -> intArrayOf(
-            Color.parseColor("#9B5CFF"),
-            Color.parseColor("#FF4FD8"),
-            Color.parseColor("#7C4DFF")
+            0xff8b5cf6.toInt(),   // neon violet
+            0xfff472b6.toInt(),   // soft pink
+            0xff3b82f6.toInt()    // soft blue
         )
         ShineyState.SPEAKING -> intArrayOf(
-            Color.parseColor("#FF4FD8"),
-            Color.parseColor("#3DFFA4"),
-            Color.parseColor("#9B5CFF")
+            0xfff472b6.toInt(),   // soft pink
+            0xff10b981.toInt(),   // emerald
+            0xfffbbf24.toInt()    // soft gold
         )
         ShineyState.ERROR -> intArrayOf(
-            Color.parseColor("#FFB020"),
-            Color.parseColor("#FF5C6C"),
-            Color.parseColor("#9B5CFF")
+            0xfff87171.toInt(),   // soft red
+            0xfff59e0b.toInt(),   // amber
+            0xff8b5cf6.toInt()    // neon violet
         )
     }
 
