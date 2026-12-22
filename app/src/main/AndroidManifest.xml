@@ -25,7 +25,7 @@
     </queries>
 
     <application
-        android:name=".ShineyApp"
+        android:name="com.shiney.ShineyApp"
         android:allowBackup="false"
         android:enableOnBackInvokedCallback="true"
         android:icon="@drawable/ic_launcher"
@@ -35,7 +35,7 @@
         android:theme="@style/Theme.Shyne">
 
         <activity
-            android:name=".MainActivity"
+            android:name="com.shiney.MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
             android:theme="@style/Theme.Shyne">
@@ -46,7 +46,7 @@
         </activity>
 
         <service
-            android:name=".overlay.ShineyOverlayService"
+            android:name="com.shiney.overlay.ShineyOverlayService"
             android:enabled="true"
             android:exported="false"
             android:foregroundServiceType="specialUse|microphone"
@@ -57,7 +57,7 @@
         </service>
 
         <service
-            android:name=".actions.ShineyAccessibilityService"
+            android:name="com.shiney.actions.ShineyAccessibilityService"
             android:exported="true"
             android:enabled="true"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
